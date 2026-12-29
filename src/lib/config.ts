@@ -4,7 +4,7 @@
 
 export const MY_LINKEDIN_URL = "https://www.linkedin.com/in/robertmckayiv";
 export const MY_FULL_NAME = "Robert McKay";
-export const MY_PEOPLE_RECORD_ID = "281017129793815eae03fa534f2cd238";
+export const MY_PEOPLE_RECORD_ID = "28101712-9793-815e-ae03-fa534f2cd238";
 export const CONTACTS_DATA_SOURCE_ID = "d0fba696-df81-4ae9-b43d-ed2bc674edbf";
 
 export const NAME_PROP = "Name";

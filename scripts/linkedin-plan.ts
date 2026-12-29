@@ -2,7 +2,7 @@
  * Local test runner for the LinkedIn CRM Sync plan logic, outside the Worker
  * harness. Run with:
  *
- *   NOTION_API_TOKEN=secret_xxx node --experimental-strip-types \
+ *   NOTION_API_TOKEN=secret_xxx npx tsx \
  *     scripts/linkedin-plan.ts <Connections.csv> <messages.csv> [sinceDate]
  *
  * Prints the resulting plan as JSON to stdout. `sinceDate` is an optional

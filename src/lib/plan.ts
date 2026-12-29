@@ -75,7 +75,10 @@ export async function buildPlan(
   const connections = parseConnectionsCsv(connectionsCsv);
   const messages = parseCsv(messagesCsv).filter((m) => (m["IS MESSAGE DRAFT"] ?? "No") === "No");
 
-  const summaries = buildConnectionSummaries(connections, messages, MY_LINKEDIN_URL);
+  // Deactivated accounts export with no name or URL; they would become blank People records.
+  const summaries = buildConnectionSummaries(connections, messages, MY_LINKEDIN_URL).filter(
+    (s) => s.fullName.trim() && s.urlNorm,
+  );
   const people = await fetchAllPeople(notion);
   const index = buildPeopleIndex(people);
 
