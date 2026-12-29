@@ -61,6 +61,7 @@ async function main() {
     const connection = connections.get(url);
     decided.add(url);
     if (!connection || !decision) skipped++;
+    else if (decision === "skip") skipped++;
     else if (decision === "same") update(row["Notion record"], url);
     else if (decision === "different") {
       if (!byUrl.has(url)) actions.push({ kind: "create", connection });
