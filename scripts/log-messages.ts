@@ -167,7 +167,12 @@ async function main() {
       const fresh = messages.filter((m) => {
         const text = norm(m.text);
         // Short messages must match a whole line, so "Thanks" is not found inside a longer one.
-        const onPage = text.length >= 20 ? page.text.includes(text) : page.lines.has(text);
+        // A hand-typed line may put the sender and time in front of the message.
+        const onPage =
+          text.length >= 20
+            ? page.text.includes(text)
+            : page.lines.has(text) || (text.length >= 12 && [...page.lines].some((l) => l.endsWith(text)));
+        if (m.text.trim() === "[attachment]" && page.text.includes("attachment")) return false;
         return !page.minutes.has(Math.floor(Date.parse(m.at) / 60000)) && !onPage;
       });
       if (!fresh.length) {
