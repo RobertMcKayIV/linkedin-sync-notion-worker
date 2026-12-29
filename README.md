@@ -105,3 +105,16 @@ same command to push updates.
    items.
 4. Contact Status sync was removed when that property was replaced by `Warmth`.
    Re-adding status/warmth updates needs new rules for the `Warmth` select.
+
+## Logging message threads
+
+`scripts/log-messages.ts` logs two-way threads active since a date as
+Touchpoints, with a verbatim transcript, per the Relationship Touchpoint SOP.
+It previews by default. The token's integration needs access to Touchpoints.
+
+```sh
+NOTION_API_TOKEN=... npm run linkedin-messages -- messages.csv [--since=YYYY-MM-DD] [--limit=N] [--apply]
+```
+
+Threads are keyed by their LinkedIn URL, so a later export appends only newer
+messages.

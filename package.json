@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --experimental-strip-types --test src/lib/*.test.ts",
     "linkedin-plan": "tsx scripts/linkedin-plan.ts",
-    "linkedin-apply": "tsx scripts/apply-decisions.ts"
+    "linkedin-apply": "tsx scripts/apply-decisions.ts",
+    "linkedin-messages": "tsx scripts/log-messages.ts"
   },
   "repository": {
     "type": "git",
