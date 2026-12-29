@@ -43,7 +43,7 @@ const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 
 /** What a page already holds: its text, message minutes, and whether it has a Transcript heading. */
 async function readPage(notion: Client, blockId: string, depth = 0) {
-  const page = { text: "", minutes: new Set<number>(), hasTranscript: false };
+  const page = { text: "", lines: new Set<string>(), minutes: new Set<number>(), hasTranscript: false };
   let cursor: string | undefined;
   do {
     const res = await notion.blocks.children.list({ block_id: blockId, start_cursor: cursor });
@@ -51,6 +51,7 @@ async function readPage(notion: Client, blockId: string, depth = 0) {
       const rich: any[] = block[block.type]?.rich_text ?? [];
       const text = plainText(rich);
       page.text += norm(text);
+      for (const line of text.split("\n")) page.lines.add(norm(line));
       if (/^heading/.test(block.type) && /transcript/i.test(text)) page.hasTranscript = true;
       for (const t of rich) {
         if (t.mention?.date) page.minutes.add(Math.floor(Date.parse(t.mention.date.start) / 60000));
@@ -59,12 +60,22 @@ async function readPage(notion: Client, blockId: string, depth = 0) {
         const child = await readPage(notion, block.id, depth + 1);
         page.text += child.text;
         child.minutes.forEach((m) => page.minutes.add(m));
+        child.lines.forEach((l) => page.lines.add(l));
         page.hasTranscript ||= child.hasTranscript;
       }
     }
     cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined;
   } while (cursor);
   return page;
+}
+
+/**
+ * A full-page meeting note refuses appends to the page itself, so its
+ * transcript goes in the notes section. Only the newer API exposes that id.
+ */
+async function writableBlock(meetings: Client, pageId: string): Promise<string> {
+  const block = (await meetings.blocks.retrieve({ block_id: pageId })) as any;
+  return block.meeting_notes?.children?.notes_block_id ?? pageId;
 }
 
 const title = (p: any) => plainText(p.properties.Name.title);
@@ -106,6 +117,7 @@ async function main() {
   if (!path || !token) throw new Error("Need NOTION_API_TOKEN and the path to messages.csv.");
 
   const notion = new Client({ auth: token });
+  const meetings = new Client({ auth: token, notionVersion: "2026-03-11" });
   const rows = parseCsv(readFileSync(path, "utf-8").replace(/^\uFEFF/, ""));
   const threads = buildThreads(rows, MY_LINKEDIN_URL, flag("since") ?? "2026-07-01");
   const people = await fetchAllPeople(notion);
@@ -135,6 +147,7 @@ async function main() {
   const log = (entry: object) => appendFileSync(undoLog, `${JSON.stringify(entry)}\n`);
   if (apply) console.log(`Undo log: ${undoLog}`);
 
+  const failed: string[] = [];
   let limit = Number(flag("limit") ?? Infinity);
   const counts = { created: 0, updated: 0, unchanged: 0, contactsWithSeveral: 0 };
   for (const { contacts, messages, url } of groups.values()) {
@@ -149,10 +162,13 @@ async function main() {
     }
 
     if (target) {
-      const page = await readPage(notion, target.id);
+      const blockId = await writableBlock(meetings, target.id);
+      const page = await readPage(notion, blockId);
       const fresh = messages.filter((m) => {
         const text = norm(m.text);
-        return !page.minutes.has(Math.floor(Date.parse(m.at) / 60000)) && !(text.length >= 20 && page.text.includes(text));
+        // Short messages must match a whole line, so "Thanks" is not found inside a longer one.
+        const onPage = text.length >= 20 ? page.text.includes(text) : page.lines.has(text);
+        return !page.minutes.has(Math.floor(Date.parse(m.at) / 60000)) && !onPage;
       });
       if (!fresh.length) {
         counts.unchanged++;
@@ -173,8 +189,13 @@ async function main() {
         const heading = { heading_2: { rich_text: [{ text: { content: "Transcript" } }] } };
         log({ updating: target.id, contactDate: before ?? null, url: beforeUrl ?? null });
         const blocks = [...(page.hasTranscript ? [] : [heading]), ...fresh.map(messageBlock)];
-        log({ appended: await append(notion, target.id, blocks) });
-        if (Object.keys(properties).length) await notion.pages.update({ page_id: target.id, properties });
+        try {
+          log({ appended: await append(blockId === target.id ? notion : meetings, blockId, blocks) });
+          if (Object.keys(properties).length) await notion.pages.update({ page_id: target.id, properties });
+        } catch (err) {
+          failed.push(`${title(target)} ${target.url}: ${(err as Error).message}`);
+          continue;
+        }
       }
       counts.updated++;
       limit--;
@@ -205,6 +226,7 @@ async function main() {
     limit--;
   }
   console.log(counts);
+  if (failed.length) console.log(`Failed:\n${failed.join("\n")}`);
   if (!apply) console.log("Preview only. Nothing was written.");
 }
 
