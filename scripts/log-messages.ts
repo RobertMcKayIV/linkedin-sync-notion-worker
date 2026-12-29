@@ -5,7 +5,7 @@
  *   NOTION_API_TOKEN=... npm run linkedin-messages -- <messages.csv> \
  *     [--since=YYYY-MM-DD] [--limit=N] [--apply]
  */
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { Client } from "@notionhq/client";
 
 import { MY_LINKEDIN_URL, TOUCHPOINT_ICON_ID, TOUCHPOINTS_DATA_SOURCE_ID } from "../src/lib/config.js";
@@ -31,25 +31,55 @@ function messageBlock(m: Message) {
 }
 
 async function append(notion: Client, pageId: string, blocks: object[]) {
+  const ids: string[] = [];
   for (let i = 0; i < blocks.length; i += 100) {
-    await notion.blocks.children.append({ block_id: pageId, children: blocks.slice(i, i + 100) as never });
+    const res = await notion.blocks.children.append({ block_id: pageId, children: blocks.slice(i, i + 100) as never });
+    ids.push(...res.results.map((r) => r.id));
   }
+  return ids;
 }
 
-/** Latest message timestamp already in a logged page's transcript. */
-async function lastLogged(notion: Client, pageId: string): Promise<number> {
-  let latest = 0;
+const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** What a page already holds: its text, message minutes, and whether it has a Transcript heading. */
+async function readPage(notion: Client, blockId: string, depth = 0) {
+  const page = { text: "", minutes: new Set<number>(), hasTranscript: false };
   let cursor: string | undefined;
   do {
-    const res = await notion.blocks.children.list({ block_id: pageId, start_cursor: cursor });
+    const res = await notion.blocks.children.list({ block_id: blockId, start_cursor: cursor });
     for (const block of res.results as any[]) {
-      for (const t of block.paragraph?.rich_text ?? []) {
-        if (t.mention?.date) latest = Math.max(latest, Date.parse(t.mention.date.start));
+      const rich: any[] = block[block.type]?.rich_text ?? [];
+      const text = plainText(rich);
+      page.text += norm(text);
+      if (/^heading/.test(block.type) && /transcript/i.test(text)) page.hasTranscript = true;
+      for (const t of rich) {
+        if (t.mention?.date) page.minutes.add(Math.floor(Date.parse(t.mention.date.start) / 60000));
+      }
+      if (block.has_children && depth < 3) {
+        const child = await readPage(notion, block.id, depth + 1);
+        page.text += child.text;
+        child.minutes.forEach((m) => page.minutes.add(m));
+        page.hasTranscript ||= child.hasTranscript;
       }
     }
     cursor = res.has_more ? (res.next_cursor ?? undefined) : undefined;
   } while (cursor);
-  return latest;
+  return page;
+}
+
+const title = (p: any) => plainText(p.properties.Name.title);
+
+/** LinkedIn-titled Touchpoints for exactly these contacts, oldest first. Gmail-linked ones are emails. */
+function linkedInTouchpoints(existing: any[], contacts: { url: string }[]) {
+  const wanted = contacts.map((c) => bare(c.url)).sort().join();
+  return existing
+    .filter(
+      (p) =>
+        /linked\s?in/i.test(title(p)) &&
+        !/mail\.google\.com/.test(p.properties["Meeting / Recording / Thread URL"]?.url ?? "") &&
+        p.properties.Contacts.relation.map((r: { id: string }) => bare(r.id)).sort().join() === wanted,
+    )
+    .sort((a, b) => a.created_time.localeCompare(b.created_time));
 }
 
 async function fetchTouchpoints(notion: Client) {
@@ -89,64 +119,72 @@ async function main() {
   const awaitingReply = matched.filter((m) => m.thread.messages.at(-1)!.sender !== "Robert McKay").length;
   console.log({ threads: threads.length, withPeopleRecord: matched.length, theySentLast: awaitingReply });
 
-  let existing: any[];
-  try {
-    existing = await fetchTouchpoints(notion);
-  } catch (err) {
-    if (apply) throw err;
-    console.log("Cannot read Touchpoints, so this preview skips the duplicate check.");
-    existing = [];
+  const existing = await fetchTouchpoints(notion);
+
+  // One Touchpoint per set of contacts, even if LinkedIn split the conversation.
+  const groups = new Map<string, { contacts: { url: string; name: string }[]; messages: Message[]; url: string }>();
+  for (const { thread, contacts } of matched) {
+    const key = contacts.map((c) => bare(c.url)).sort().join();
+    const group = groups.get(key) ?? { contacts, messages: [], url: thread.url };
+    group.messages.push(...thread.messages);
+    group.messages.sort((a, b) => a.at.localeCompare(b.at));
+    groups.set(key, group);
   }
 
-  let limit = Number(flag("limit") ?? Infinity);
-  const counts = { created: 0, updated: 0, unchanged: 0, skippedAsAlreadyLogged: 0 };
-  for (const { thread, contacts } of matched) {
-    if (limit <= 0) break;
-    const first = day(thread.messages[0].at);
-    const last = day(thread.messages.at(-1)!.at);
-    const date = { start: first, end: last };
-    const name = `LinkedIn DM with ${contacts.map((c) => c.name).join(", ")}`;
-    const logged = existing.find((p) => p.properties["Meeting / Recording / Thread URL"]?.url === thread.url);
+  const undoLog = `linkedin-messages-undo-${Date.now()}.jsonl`;
+  const log = (entry: object) => appendFileSync(undoLog, `${JSON.stringify(entry)}\n`);
+  if (apply) console.log(`Undo log: ${undoLog}`);
 
-    if (logged) {
-      const since = await lastLogged(notion, logged.id);
-      const fresh = thread.messages.filter((m) => Date.parse(m.at) > since);
-      if (!since || !fresh.length) {
+  let limit = Number(flag("limit") ?? Infinity);
+  const counts = { created: 0, updated: 0, unchanged: 0, contactsWithSeveral: 0 };
+  for (const { contacts, messages, url } of groups.values()) {
+    if (limit <= 0) break;
+    const first = day(messages[0].at);
+    const last = day(messages.at(-1)!.at);
+    const name = `LinkedIn DM with ${contacts.map((c) => c.name).join(", ")}`;
+    const [target, ...others] = linkedInTouchpoints(existing, contacts);
+    if (others.length) {
+      counts.contactsWithSeveral++;
+      console.log(`Several LinkedIn Touchpoints: ${[target, ...others].map((p) => `"${title(p)}" ${p.url}`).join(" | ")}`);
+    }
+
+    if (target) {
+      const page = await readPage(notion, target.id);
+      const fresh = messages.filter((m) => {
+        const text = norm(m.text);
+        return !page.minutes.has(Math.floor(Date.parse(m.at) / 60000)) && !(text.length >= 20 && page.text.includes(text));
+      });
+      if (!fresh.length) {
         counts.unchanged++;
         continue;
       }
+      const before = target.properties["Contact Date"]?.date;
+      const beforeUrl = target.properties["Meeting / Recording / Thread URL"]?.url;
+      // An unsent draft's Contact Date is its intended send time, so it is left alone.
+      const planned = ["Not started", "Drafting", "Ready to Send"].includes(target.properties.Status.status?.name);
+      const starts = [first, before?.start?.slice(0, 10)].filter(Boolean).sort() as string[];
+      const ends = [last, (before?.end ?? before?.start)?.slice(0, 10)].filter(Boolean).sort() as string[];
+      const properties = {
+        ...(planned ? {} : { "Contact Date": { date: { start: starts[0], end: ends.at(-1)! } } }),
+        ...(beforeUrl ? {} : { "Meeting / Recording / Thread URL": { url } }),
+      };
+      console.log(`${apply ? "Updating" : "Would update"} "${title(target)}" with ${fresh.length} messages ${target.url}`);
       if (apply) {
-        await append(notion, logged.id, fresh.map(messageBlock));
-        await notion.pages.update({ page_id: logged.id, properties: { "Contact Date": { date } } });
+        const heading = { heading_2: { rich_text: [{ text: { content: "Transcript" } }] } };
+        log({ updating: target.id, contactDate: before ?? null, url: beforeUrl ?? null });
+        const blocks = [...(page.hasTranscript ? [] : [heading]), ...fresh.map(messageBlock)];
+        log({ appended: await append(notion, target.id, blocks) });
+        if (Object.keys(properties).length) await notion.pages.update({ page_id: target.id, properties });
       }
       counts.updated++;
       limit--;
       continue;
     }
 
-    // A hand-logged LinkedIn Touchpoint for the same person and dates.
-    const manual = existing.find((p) => {
-      const when = p.properties["Contact Date"]?.date;
-      return (
-        /linkedin|\bDM\b|\bLI\b/i.test(plainText(p.properties.Name.title)) &&
-        p.properties.Contacts.relation.some((r: { id: string }) =>
-          contacts.some((c) => bare(c.url) === bare(r.id)),
-        ) &&
-        when &&
-        when.start.slice(0, 10) <= last &&
-        (when.end ?? when.start).slice(0, 10) >= first
-      );
-    });
-    if (manual) {
-      counts.skippedAsAlreadyLogged++;
-      console.log(`Already logged by hand, skipped: ${name}`);
-      continue;
-    }
-
     if (apply) {
       const blocks = [
         { heading_2: { rich_text: [{ text: { content: "Transcript" } }] } },
-        ...thread.messages.map(messageBlock),
+        ...messages.map(messageBlock),
       ];
       const page = await notion.pages.create({
         parent: { type: "data_source_id", data_source_id: TOUCHPOINTS_DATA_SOURCE_ID },
@@ -154,17 +192,14 @@ async function main() {
         properties: {
           Name: { title: [{ text: { content: name } }] },
           Contacts: { relation: contacts.map((c) => ({ id: c.url })) },
-          "Contact Date": { date },
+          "Contact Date": { date: { start: first, end: last } },
           Status: { status: { name: "Complete" } },
-          "Meeting / Recording / Thread URL": { url: thread.url },
+          "Meeting / Recording / Thread URL": { url },
         },
         children: blocks.slice(0, 100) as never,
       });
+      log({ created: page.id });
       await append(notion, page.id, blocks.slice(100));
-      console.log(`Created: ${name} https://app.notion.com/p/${bare(page.id)}`);
-    } else {
-      console.log(`\n### ${name}\nContact Date: ${first} to ${last}; ${thread.messages.length} messages`);
-      for (const m of thread.messages.slice(-3)) console.log(`- ${m.at} ${m.sender}: ${m.text.slice(0, 120)}`);
     }
     counts.created++;
     limit--;

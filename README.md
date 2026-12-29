@@ -116,5 +116,6 @@ It previews by default. The token's integration needs access to Touchpoints.
 NOTION_API_TOKEN=... npm run linkedin-messages -- messages.csv [--since=YYYY-MM-DD] [--limit=N] [--apply]
 ```
 
-Threads are keyed by their LinkedIn URL, so a later export appends only newer
-messages.
+If the same contacts already have a Touchpoint with "LinkedIn" in its title
+(other than a Gmail-linked email), its transcript is appended to instead of
+creating another. Messages already on the page are not repeated.

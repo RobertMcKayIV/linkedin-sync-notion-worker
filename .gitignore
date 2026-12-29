@@ -1,3 +1,4 @@
 node_modules/
 dist/
 linkedin-apply-undo-*.jsonl
+linkedin-messages-undo-*.jsonl
