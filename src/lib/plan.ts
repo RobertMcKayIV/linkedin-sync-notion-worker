@@ -5,6 +5,7 @@ import {
   buildConnectionSummaries,
   buildPeopleIndex,
   matchConnection,
+  normUrl,
   type ConnectionSummary,
 } from "./linkedin.js";
 import { MY_LINKEDIN_URL, MY_PEOPLE_RECORD_ID } from "./config.js";
@@ -41,6 +42,14 @@ export interface PlanFuzzyCandidate {
   score: number;
 }
 
+/** Exact name match whose stored URL belongs to none of the current connections. */
+export interface PlanUrlChange {
+  connection: PlanConnectionSummary;
+  personId: string;
+  personName: string;
+  storedUrl: string;
+}
+
 export interface SyncPlan {
   stats: {
     connectionsInExport: number;
@@ -48,10 +57,12 @@ export interface SyncPlan {
     creates: number;
     updates: number;
     fuzzyCandidates: number;
+    urlChanges: number;
   };
   creates: PlanCreate[];
   updates: PlanUpdate[];
   fuzzyCandidates: PlanFuzzyCandidate[];
+  urlChanges: PlanUrlChange[];
 }
 
 function toPlanSummary(s: ConnectionSummary): PlanConnectionSummary {
@@ -82,11 +93,15 @@ export async function buildPlan(
   const people = await fetchAllPeople(notion);
   const index = buildPeopleIndex(people);
 
+  const connectionUrls = new Set(summaries.map((s) => s.urlNorm));
+
   const inScope = sinceDate ? summaries.filter((s) => s.connectedOn > sinceDate) : summaries;
 
   const creates: PlanCreate[] = [];
   const updates: PlanUpdate[] = [];
   const fuzzyCandidates: PlanFuzzyCandidate[] = [];
+
+  const urlChanges: PlanUrlChange[] = [];
 
   for (const summary of inScope) {
     const result = matchConnection(summary, index);
@@ -103,6 +118,21 @@ export async function buildPlan(
       });
     } else {
       const person = result.match!;
+      const storedUrl = normUrl(person.linkedin);
+      if (result.method === "name_exact" && storedUrl && storedUrl !== summary.urlNorm) {
+        if (connectionUrls.has(storedUrl)) {
+          // The stored URL is another connection, so this is a namesake.
+          creates.push({ connection: toPlanSummary(summary) });
+        } else {
+          urlChanges.push({
+            connection: toPlanSummary(summary),
+            personId: person.url,
+            personName: person.name,
+            storedUrl: person.linkedin,
+          });
+        }
+        continue;
+      }
       updates.push({
         personId: person.url,
         personName: person.name,
@@ -122,9 +152,11 @@ export async function buildPlan(
       creates: creates.length,
       updates: updates.length,
       fuzzyCandidates: fuzzyCandidates.length,
+      urlChanges: urlChanges.length,
     },
     creates,
     updates,
     fuzzyCandidates,
+    urlChanges,
   };
 }

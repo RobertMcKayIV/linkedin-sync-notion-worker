@@ -20,12 +20,15 @@ Two **tool** capabilities, callable from a Notion Custom Agent (or via
     currently empty and would be filled
   - `fuzzyCandidates` — name-similarity matches (>= 0.80) that need a human
     to confirm before being treated as a match
+  - `urlChanges` — exact name matches whose stored URL belongs to none of the
+    current connections (usually a changed slug), also for human review
 
 - **`linkedinSyncApply`** — takes a list of actions (`create_person`,
   `update_person`), each derived from the plan above
   (typically after a human reviews `creates`/`fuzzyCandidates`
-  in chat), and performs the writes. `update_person` only fills properties
-  that are currently empty — it never overwrites existing data.
+  in chat), and performs the writes. For a human-confirmed match,
+  the export's LinkedIn URL replaces the one in Notion. Notion names are
+  never changed.
 
 ## Matching logic
 
@@ -72,6 +75,18 @@ NOTION_API_TOKEN=secret_xxx npm run linkedin-plan -- \
 - Prints the plan as JSON to stdout. Pipe to a file (`> plan.json`) and
   review `stats`, `creates`, and `fuzzyCandidates` before
   building any `linkedinSyncApply` actions.
+
+## Applying reviewed decisions
+
+`scripts/apply-decisions.ts` takes the review spreadsheet, with `Same` or
+`Different` in "Your decision". It previews by default; add `--apply` to write.
+
+```sh
+NOTION_API_TOKEN=... npm run linkedin-apply -- Connections.csv messages.csv decisions.csv [--apply]
+```
+
+`Same` sets the export's URL and the connection relation, keeping the Notion
+name. `Different` creates a new record. Blank rows are left alone.
 
 ## Deployment
 

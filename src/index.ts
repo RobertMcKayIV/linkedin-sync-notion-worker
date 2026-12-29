@@ -48,6 +48,7 @@ const planOutputSchema = j.object({
     creates: j.integer(),
     updates: j.integer(),
     fuzzyCandidates: j.integer(),
+    urlChanges: j.integer(),
   }),
   creates: j.array(
     j.object({
@@ -73,6 +74,14 @@ const planOutputSchema = j.object({
       candidatePersonId: j.string(),
       candidatePersonName: j.string(),
       score: j.number(),
+    }),
+  ),
+  urlChanges: j.array(
+    j.object({
+      connection: planSummarySchema,
+      personId: j.string(),
+      personName: j.string(),
+      storedUrl: j.string(),
     }),
   ),
 });
@@ -103,7 +112,7 @@ const applyActionSchema = j.object({
   email: j.string().nullable().describe("Optional for create_person and update_person."),
   // update_person
   personId: j.string().nullable().describe("Required for update_person. The People page id."),
-  fillLinkedin: j.boolean().nullable().describe("For update_person: set the LinkedIn property to linkedinUrl."),
+  fillLinkedin: j.boolean().nullable().describe("For update_person: set the LinkedIn property to linkedinUrl. Replaces an existing URL, so only send it for an empty field or a human-confirmed match."),
   fillEmail: j.boolean().nullable().describe("For update_person: set the Email property to email."),
   addConnectionRelation: j
     .boolean()
@@ -128,7 +137,7 @@ worker.tool("linkedinSyncApply", {
   description:
     "Executes a batch of write actions produced from a linkedinSyncPlan result (after human confirmation), " +
     "creating new People records, filling in LinkedIn/Email and the LinkedIn Connections relation on existing " +
-    "records (without overwriting non-empty values). " +
+    "records (a human-confirmed match may set fillLinkedin to replace an outdated LinkedIn URL; names are never changed). " +
     "Fuzzy-match candidates should be converted to update_person actions only after a human confirms the match.",
   schema: j.object({ actions: j.array(applyActionSchema) }),
   outputSchema: applyResultSchema,
