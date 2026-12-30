@@ -36,6 +36,7 @@ export function resolveActions(plan: SyncPlan, people: PeopleRecord[], decisions
   const claims = new Map<string, string[]>();
   const problems: string[] = [];
   const decided = new Set<string>();
+  const same = new Set<string>();
   const claim = (personId: string, url: string) =>
     claims.set(bare(personId), [...(claims.get(bare(personId)) ?? []), url]);
 
@@ -44,6 +45,7 @@ export function resolveActions(plan: SyncPlan, people: PeopleRecord[], decisions
     if (!connection || !decision) continue;
     decided.add(url);
     if (decision === "same") {
+      same.add(url);
       if (byId.has(bare(personId))) claim(personId, url);
       else problems.push(`${name}: marked Same but no Notion record is chosen`);
     } else if (decision === "different" && !byUrl.has(url)) {
@@ -61,17 +63,21 @@ export function resolveActions(plan: SyncPlan, people: PeopleRecord[], decisions
   const updates: Action[] = [];
   for (const [id, urls] of claims) {
     const person = byId.get(id)!;
-    if (urls.length > 1) {
+    // One person with two profiles: the record already holds one of them, so it stays.
+    const held = normUrl(person.linkedin);
+    const secondProfiles = urls.length > 1 && urls.includes(held) && urls.every((u) => u === held || same.has(u));
+    if (urls.length > 1 && !secondProfiles) {
       problems.push(
         `${person.name}: not changed, because two LinkedIn profiles point to this record (${urls.join(" and ")}). ` +
-          "In the review database, set the extra one to Skip or Different. Calling again will not fix this.",
+          "In the review database, mark Same on a second profile of this person, or Different or Skip otherwise. Calling again will not fix this.",
       );
       continue;
     }
-    const url = normUrl(person.linkedin) === urls[0] ? undefined : urls[0];
+    const target = secondProfiles ? held : urls[0];
+    const url = held === target ? undefined : target;
     const addRelation = !person.linkedinConnections.some((r) => bare(r) === bare(config.MY_PEOPLE_RECORD_ID));
     if (url || addRelation) {
-      updates.push({ kind: "update", personId: person.url, connectionUrl: urls[0], url, addRelation });
+      updates.push({ kind: "update", personId: person.url, connectionUrl: target, url, addRelation });
     }
   }
 
