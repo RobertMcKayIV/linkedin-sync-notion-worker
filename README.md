@@ -119,3 +119,18 @@ NOTION_API_TOKEN=... npm run linkedin-messages -- messages.csv [--since=YYYY-MM-
 If the same contacts already have a Touchpoint with "LinkedIn" in its title
 (other than a Gmail-linked email), its transcript is appended to instead of
 creating another. Messages already on the page are not repeated.
+
+## Importing from a Notion page
+
+The Worker has two tools for a Custom Agent. Attach `Connections.csv` and
+`messages.csv` to a page, then:
+
+1. `linkedinImportPreview` lists possible matches, URL changes and new records
+   in a "LinkedIn match review" database on that page.
+2. In that database set Decision to Same, Different or Skip. For Same, check
+   "Notion record". A new record with no Decision is created; an undecided
+   possible match or URL change is held.
+3. `linkedinImportApply` writes People records, then message threads.
+
+Both tools stop after a while and report `done: false`; call them again. The
+agent needs access to the page, People and Touchpoints.

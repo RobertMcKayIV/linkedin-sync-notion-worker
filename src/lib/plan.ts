@@ -7,6 +7,7 @@ import {
   matchConnection,
   normUrl,
   type ConnectionSummary,
+  type PeopleRecord,
 } from "./linkedin.js";
 import { MY_LINKEDIN_URL, MY_PEOPLE_RECORD_ID } from "./config.js";
 import { fetchAllPeople } from "./people.js";
@@ -82,6 +83,7 @@ export async function buildPlan(
   connectionsCsv: string,
   messagesCsv: string,
   sinceDate: string | null,
+  knownPeople?: PeopleRecord[],
 ): Promise<SyncPlan> {
   const connections = parseConnectionsCsv(connectionsCsv);
   const messages = parseCsv(messagesCsv).filter((m) => (m["IS MESSAGE DRAFT"] ?? "No") === "No");
@@ -90,7 +92,7 @@ export async function buildPlan(
   const summaries = buildConnectionSummaries(connections, messages, MY_LINKEDIN_URL).filter(
     (s) => s.fullName.trim() && s.urlNorm,
   );
-  const people = await fetchAllPeople(notion);
+  const people = knownPeople ?? (await fetchAllPeople(notion));
   const index = buildPeopleIndex(people);
 
   const connectionUrls = new Set(summaries.map((s) => s.urlNorm));
