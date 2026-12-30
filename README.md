@@ -132,5 +132,6 @@ The Worker has two tools for a Custom Agent. Attach `Connections.csv` and
    possible match or URL change is held.
 3. `linkedinImportApply` writes People records, then message threads.
 
-Both tools stop after a while and report `done: false`; call them again. The
-agent needs access to the page, People and Touchpoints.
+Both tools stop after a while and report `done: false`; call them again. A
+"ledger" code block on the page records what is logged, so later runs are
+short. The agent needs access to the page, People and Touchpoints.

@@ -35,7 +35,7 @@ worker.tool("linkedinImportApply", {
     "Writes a previewed import: People records first, following the Decision column of the review database, then " +
     "message threads as Touchpoints. Only call after the person says they have finished reviewing. If done is " +
     "false, call again with the same page, passing nextMessagesStartAt as messagesStartAt, until it is true. " +
-    "Report any problems to the person.",
+    "Problems are for the person to fix and are never a reason to call again.",
   schema: j.object({
     pageId,
     messagesSince: j.string().nullable().describe("Log threads active since this date (YYYY-MM-DD). Null for the default."),
@@ -49,6 +49,7 @@ worker.tool("linkedinImportApply", {
     threadsCreated: j.integer(),
     threadsUpdated: j.integer(),
     nextMessagesStartAt: j.integer(),
+    nextStep: j.string(),
     problems: j.array(j.string()),
   }),
   execute: async ({ pageId, messagesSince, messagesStartAt }, { notion }) =>

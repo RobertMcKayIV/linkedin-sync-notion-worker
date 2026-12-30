@@ -3,6 +3,7 @@ import type { Client } from "@notionhq/client";
 
 import { MY_FULL_NAME, TOUCHPOINT_ICON_ID, TOUCHPOINTS_DATA_SOURCE_ID } from "./config.js";
 import { normUrl, type PeopleRecord } from "./linkedin.js";
+import type { Ledger } from "./ledger.js";
 import { plainText } from "./people.js";
 import { type Message, type Thread } from "./threads.js";
 
@@ -107,6 +108,8 @@ export interface LogOptions {
   /** Stop before this time (ms since epoch) and report where to resume. */
   deadline?: number;
   limit?: number;
+  /** Updated in place; contacts already logged up to their last message are not re-read. */
+  ledger?: Ledger;
   report?: (line: string) => void;
   /** Receives one entry per write, for undoing. */
   log?: (entry: object) => void;
@@ -118,7 +121,7 @@ export async function logThreads(
   meetings: Client,
   threads: Thread[],
   people: PeopleRecord[],
-  { apply, startAt = 0, deadline = Infinity, limit: max = Infinity, report = () => {}, log = () => {} }: LogOptions,
+  { apply, startAt = 0, deadline = Infinity, limit: max = Infinity, ledger = {}, report = () => {}, log = () => {} }: LogOptions,
 ) {
   const byUrl = new Map(people.filter((p) => p.linkedin).map((p) => [normUrl(p.linkedin), p]));
 
@@ -153,6 +156,12 @@ export async function logThreads(
     const first = day(messages[0].at);
     const last = day(messages.at(-1)!.at);
     const name = `LinkedIn DM with ${contacts.map((c) => c.name).join(", ")}`;
+    const key = contacts.map((c) => bare(c.url)).sort().join();
+    const newest = messages.at(-1)!.at;
+    if (ledger[key] >= newest) {
+      counts.unchanged++;
+      continue;
+    }
     const [target, ...others] = linkedInTouchpoints(existing, contacts);
     if (others.length) {
       counts.contactsWithSeveral++;
@@ -174,6 +183,7 @@ export async function logThreads(
         return !page.minutes.has(Math.floor(Date.parse(m.at) / 60000)) && !onPage;
       });
       if (!fresh.length) {
+        ledger[key] = newest;
         counts.unchanged++;
         continue;
       }
@@ -200,6 +210,7 @@ export async function logThreads(
           continue;
         }
       }
+      ledger[key] = newest;
       counts.updated++;
       limit--;
       continue;
@@ -225,6 +236,7 @@ export async function logThreads(
       log({ created: page.id });
       await append(notion, page.id, blocks.slice(100));
     }
+    ledger[key] = newest;
     counts.created++;
     limit--;
   }

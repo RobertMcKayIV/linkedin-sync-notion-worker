@@ -5,6 +5,7 @@ import { resolveActions, writeAction } from "./apply.js";
 import { MY_LINKEDIN_URL } from "./config.js";
 import { parseCsv } from "./csv.js";
 import { readExports } from "./files.js";
+import { readLedger, writeLedger } from "./ledger.js";
 import { logThreads } from "./log.js";
 import { fetchAllPeople } from "./people.js";
 import { buildPlan } from "./plan.js";
@@ -107,6 +108,7 @@ export async function applyImport(
     threadsCreated: 0,
     threadsUpdated: 0,
     nextMessagesStartAt: messagesStartAt ?? 0,
+    nextStep: "Call again with the same page and this messagesStartAt.",
     problems,
   };
   // Messages wait until every record exists, so no thread is missed.
@@ -114,19 +116,26 @@ export async function applyImport(
 
   const token = process.env.NOTION_API_TOKEN;
   if (!token) throw new Error("NOTION_API_TOKEN is not set.");
+  const ledger = await readLedger(notion, pageId);
   const logged = await logThreads(
     notion,
     new Client({ auth: token, notionVersion: "2026-03-11" }),
     buildThreads(parseCsv(messagesCsv), MY_LINKEDIN_URL, messagesSince ?? DEFAULT_SINCE),
     [...byId.values()],
-    { apply: true, startAt: messagesStartAt ?? 0, deadline },
+    { apply: true, startAt: messagesStartAt ?? 0, deadline, ledger: ledger.entries },
   );
+  await writeLedger(notion, pageId, ledger.entries, ledger.blockId);
+  const checked = logged.nextStartAt ?? logged.total;
   return {
     ...result,
     done: logged.nextStartAt === null,
     threadsCreated: logged.counts.created,
     threadsUpdated: logged.counts.updated,
-    nextMessagesStartAt: logged.nextStartAt ?? logged.total,
+    nextMessagesStartAt: checked,
+    nextStep:
+      logged.nextStartAt === null
+        ? "Finished. Do not call again. Tell the person about any problems."
+        : `Checked ${checked} of ${logged.total} conversations. Call again with messagesStartAt ${checked}.`,
     problems: [...problems, ...logged.failed],
   };
 }

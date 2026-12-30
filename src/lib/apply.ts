@@ -62,7 +62,10 @@ export function resolveActions(plan: SyncPlan, people: PeopleRecord[], decisions
   for (const [id, urls] of claims) {
     const person = byId.get(id)!;
     if (urls.length > 1) {
-      problems.push(`${person.name}: claimed by ${urls.join(" and ")}`);
+      problems.push(
+        `${person.name}: not changed, because two LinkedIn profiles point to this record (${urls.join(" and ")}). ` +
+          "In the review database, set the extra one to Skip or Different. Calling again will not fix this.",
+      );
       continue;
     }
     const url = normUrl(person.linkedin) === urls[0] ? undefined : urls[0];
