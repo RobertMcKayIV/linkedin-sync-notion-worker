@@ -12,7 +12,7 @@ import { addRow, createReview, findReview, markApplied, readRows, type Kind } fr
 import { buildThreads } from "./threads.js";
 
 /** How long one call keeps writing before asking to be called again. */
-const WRITE_MS = 45_000;
+const WRITE_MS = 25_000;
 const DEFAULT_SINCE = "2026-07-01";
 
 const bare = (id: string) => id.replace(/-/g, "").slice(-32);
